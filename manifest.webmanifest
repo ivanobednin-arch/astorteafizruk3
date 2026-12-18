@@ -1,0 +1,17 @@
+{
+  "name": "Журнал запаривания чая",
+  "short_name": "Чай 2027",
+  "description": "График дежурств по завариванию чая и оценки за чай",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F0E3",
+  "theme_color": "#1E5B45",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
