@@ -77,6 +77,8 @@
   .avg.none{color:#b7ab8c;background:transparent;border-color:#e9e0cb;font-weight:500}
   .crit{display:flex;align-items:center;gap:12px}
   .crit-name{flex:0 0 232px;font-size:12.5px;line-height:1.2;color:#5b6c62}
+  .crit-avg{font-size:12px;font-weight:700;color:#a97f1c;min-width:34px;text-align:center}
+  .crit-avg.none{color:#b7ab8c;font-weight:500}
   .crit .rate{display:flex;align-items:center;gap:3px}
   .crit .face{width:34px;height:34px;font-size:17px}
   .num{font-family:Georgia,"Times New Roman",serif;font-size:25px;font-weight:700;line-height:1}
@@ -194,7 +196,7 @@
         <p class="sub">декабрь 2026 — 2027 · Иван Викторович · Юлия Олеговна · Вадим Дмитриевич</p>
       </div>
     </div>
-    <div class="hint">Оценивайте дежурного по трём пунктам: качество чая, своевременность наполнения стаканов, наполнение чайника. Средняя оценка считается сама, а в конце месяца появится лучший 🏆</div>
+    <div class="hint">Оценивайте дежурного по трём пунктам: качество чая, своевременность наполнения стаканов, наполнение чайника. Смайлики — это ваш голос, а средняя считается по голосам всех. В конце месяца появится лучший 🏆</div>
   </header>
 
   <nav class="tabs" id="tabs" role="tablist" aria-label="Месяцы"></nav>
@@ -309,6 +311,20 @@
     return t.getFullYear() + "-" + pad2(t.getMonth() + 1) + "-" + pad2(t.getDate());
   })();
 
+  // идентификатор голосующего (свой у каждого браузера)
+  var VOTER = (function () {
+    try {
+      var v = window.localStorage.getItem("tea-journal-voter-id");
+      if (!v) {
+        v = "v" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+        window.localStorage.setItem("tea-journal-voter-id", v);
+      }
+      return v;
+    } catch (e) {
+      return "v" + Math.random().toString(36).slice(2, 10);
+    }
+  })();
+
   var el = {
     tabs: document.getElementById("tabs"),
     title: document.getElementById("monthTitle"),
@@ -364,18 +380,7 @@
     try {
       var raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) raw = window.localStorage.getItem(OLD_KEY);
-      if (raw) {
-        var obj = JSON.parse(raw);
-        if (obj && typeof obj === "object") {
-          var out = {};
-          Object.keys(obj).forEach(function (k) {
-            var v = obj[k];
-            if (typeof v === "number") out[k] = [v, v, v];
-            else if (v && typeof v === "object" && v.length === 3) out[k] = v;
-          });
-          state.ratings = out;
-        }
-      }
+      state.ratings = raw ? normalizeData(JSON.parse(raw)) : {};
       state.storage = "ok";
     } catch (e) {
       state.storage = "memory";
@@ -484,13 +489,29 @@
   }
 
   function sameRatings(a, b) {
-    var ka = Object.keys(a).sort(), kb = Object.keys(b).sort();
-    if (ka.length !== kb.length) return false;
-    for (var i = 0; i < ka.length; i++) {
-      if (ka[i] !== kb[i]) return false;
-      if (String(a[ka[i]]) !== String(b[ka[i]])) return false;
+    var da = Object.keys(a).sort(), db = Object.keys(b).sort();
+    if (da.length !== db.length) return false;
+    for (var i = 0; i < da.length; i++) {
+      if (da[i] !== db[i]) return false;
+      var va = a[da[i]], vb = b[db[i]];
+      var ka = Object.keys(va).sort(), kb = Object.keys(vb).sort();
+      if (ka.length !== kb.length) return false;
+      for (var j = 0; j < ka.length; j++) {
+        if (ka[j] !== kb[j]) return false;
+        if (String(va[ka[j]]) !== String(vb[kb[j]])) return false;
+      }
     }
     return true;
+  }
+
+  function restoreVote(date, before) {
+    var node = state.ratings[date];
+    if (!node) node = state.ratings[date] = {};
+    if (before) node[VOTER] = before;
+    else {
+      delete node[VOTER];
+      if (!Object.keys(node).length) delete state.ratings[date];
+    }
   }
 
   function postRating(date, scores, before) {
@@ -501,7 +522,7 @@
         state.ratings = data;
         renderAll();
       }).catch(function () {
-        if (before) state.ratings[date] = before; else delete state.ratings[date];
+        restoreVote(date, before);
         renderAll();
         toast("Не удалось сохранить — нет связи с облаком");
       });
@@ -510,16 +531,16 @@
     fetch("api/ratings", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Admin-Key": state.adminKey || "" },
-      body: JSON.stringify({ date: date, scores: scores })
+      body: JSON.stringify({ date: date, voter: VOTER, scores: scores })
     }).then(function (r) {
       if (r.status === 401) { throw { admin: true }; }
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (data) {
-      state.ratings = data;
+      state.ratings = normalizeData(data);
       renderAll();
     }).catch(function (err) {
-      if (before) state.ratings[date] = before; else delete state.ratings[date];
+      restoreVote(date, before);
       renderAll();
       if (err && err.admin) onAdminLost();
       else toast("Не удалось сохранить — нет связи с сервером");
@@ -528,14 +549,15 @@
 
   // ---------- облачная база (Firebase Realtime Database) для статичного хостинга ----------
   var CLOUD_STORAGE = "tea-journal-2027-cloud-db";
-  var CLOUD_PATH = "tea2027";
+  var CLOUD_PATH = "tea2027";          /* старые оценки: одна на дату */
+  var CLOUD_VOTES = "tea2027votes";    /* новые: дата / голосующий */
 
   function cloudUrl(path) {
     return state.cloudDb.replace(/\/+$/, "") + "/" + path + ".json";
   }
 
-  function fetchCloud() {
-    return fetch(cloudUrl(CLOUD_PATH), { cache: "no-store" }).then(function (r) {
+  function fetchCloudJson(path) {
+    return fetch(cloudUrl(path), { cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (data) {
@@ -543,8 +565,20 @@
     });
   }
 
+  function fetchCloud() {
+    return Promise.all([fetchCloudJson(CLOUD_PATH), fetchCloudJson(CLOUD_VOTES)]).then(function (res) {
+      var all = normalizeData(res[0]);
+      var votes = normalizeData(res[1]);
+      Object.keys(votes).forEach(function (date) {
+        if (!all[date]) all[date] = {};
+        Object.keys(votes[date]).forEach(function (k) { all[date][k] = votes[date][k]; });
+      });
+      return all;
+    });
+  }
+
   function postCloud(date, scores) {
-    var url = cloudUrl(CLOUD_PATH + "/" + date);
+    var url = cloudUrl(CLOUD_VOTES + "/" + date + "/" + VOTER);
     var empty = (scores[0] === 0 && scores[1] === 0 && scores[2] === 0);
     var opts = empty
       ? { method: "DELETE" }
@@ -662,23 +696,77 @@
   }
 
   // ---------- расчёты ----------
-  function ratingOf(date) {
-    var r = state.ratings[date];
-    if (!r) return [0, 0, 0];
-    if (typeof r === "number") return [r, r, r];
-    if (r.length === 3) return r;
-    return [0, 0, 0];
+  // Оценки хранятся по голосующим: дата -> { idГолосующего: [оценка1, оценка2, оценка3] }.
+  // Старый формат (дата -> [оценка1, оценка2, оценка3]) тоже понимаем.
+
+  function normScores(v) {
+    if (typeof v === "number") return [v, v, v];
+    if (!v) return null;
+    if (Object.prototype.toString.call(v) === "[object Array]") {
+      if (v.length !== 3) return null;
+      return [+v[0] || 0, +v[1] || 0, +v[2] || 0];
+    }
+    if (typeof v === "object" && typeof v["0"] === "number" && v["1"] !== undefined && v["2"] !== undefined) {
+      return [+v["0"] || 0, +v["1"] || 0, +v["2"] || 0];
+    }
+    return null;
   }
 
-  function dayAvg(date) {
-    var r = ratingOf(date), sum = 0, n = 0;
-    for (var i = 0; i < 3; i++) { if (r[i] > 0) { sum += r[i]; n += 1; } }
+  function normalizeData(raw) {
+    var out = {};
+    if (!raw || typeof raw !== "object") return out;
+    Object.keys(raw).forEach(function (date) {
+      var node = raw[date];
+      var single = normScores(node);
+      if (single) { out[date] = { legacy: single }; return; }
+      if (node && typeof node === "object") {
+        var voters = {};
+        Object.keys(node).forEach(function (k) {
+          var sc = normScores(node[k]);
+          if (sc) voters[k] = sc;
+        });
+        if (Object.keys(voters).length) out[date] = voters;
+      }
+    });
+    return out;
+  }
+
+  function myVote(date) {
+    var node = state.ratings[date];
+    var v = node && node[VOTER];
+    return v ? v.slice() : [0, 0, 0];
+  }
+
+  function votesOf(date) {
+    var node = state.ratings[date];
+    if (!node) return [];
+    return Object.keys(node).map(function (k) { return node[k]; });
+  }
+
+  function critAvg(date, ci) {
+    var sum = 0, n = 0;
+    votesOf(date).forEach(function (r) {
+      if (r[ci] > 0) { sum += r[ci]; n += 1; }
+    });
     return n ? sum / n : 0;
   }
 
+  function dayAvg(date) {
+    var sum = 0, n = 0;
+    votesOf(date).forEach(function (r) {
+      for (var i = 0; i < 3; i++) { if (r[i] > 0) { sum += r[i]; n += 1; } }
+    });
+    return n ? sum / n : 0;
+  }
+
+  function votesCount(date) {
+    var n = 0;
+    votesOf(date).forEach(function (r) { if (r[0] + r[1] + r[2] > 0) n += 1; });
+    return n;
+  }
+
   function hasRating(date) {
-    var r = ratingOf(date);
-    return r[0] + r[1] + r[2] > 0;
+    return votesCount(date) > 0;
   }
 
   function statsFor(days) {
@@ -749,15 +837,22 @@
   function dayCard(d) {
     var p = personById(d.p);
     var isToday = d.d === TODAY;
-    var r = ratingOf(d.d);
+    var mine = myVote(d.d);
     var avg = dayAvg(d.d);
+    var votes = votesCount(d.d);
 
     var rows = "";
     for (var ci = 0; ci < 3; ci++) {
+      var ca = critAvg(d.d, ci);
       rows += '<div class="crit"><span class="crit-name">' + CRITERIA[ci] + "</span>" +
               '<div class="rate" role="group" aria-label="' + CRITERIA[ci] + '">' +
-              facesHtml(d.d, ci, r[ci]) + "</div></div>";
+              facesHtml(d.d, ci, mine[ci]) + "</div>" +
+              '<span class="crit-avg' + (ca ? "" : " none") + '">' + (ca ? fmtAvg(ca) : "—") + "</span></div>";
     }
+
+    var avgText = avg
+      ? "средняя " + fmtAvg(avg) + (votes > 1 ? " · " + votes + " " + plural(votes, "голос", "голоса", "голосов") : "")
+      : "средняя —";
 
     return '<article class="day' + (isToday ? " today" : "") + '">' +
       '<div class="date"><div class="num">' + dayNum(d.d) + '</div><div class="wd">' + wdOf(d.d) + "</div></div>" +
@@ -765,7 +860,7 @@
         '<div class="headline"><span class="chip" style="background:' + p.color + ";color:" + p.accent + '">' + p.name + "</span>" +
         (isToday ? '<span class="today-badge">сегодня</span>' : "") +
         (d.n ? '<span class="note">' + d.n + "</span>" : "") +
-        '<span class="avg' + (avg ? "" : " none") + '">средняя ' + (avg ? fmtAvg(avg) : "—") + "</span>" +
+        '<span class="avg' + (avg ? "" : " none") + '">' + avgText + "</span>" +
         "</div>" + rows +
       "</div></article>";
   }
@@ -906,11 +1001,18 @@
     var date = b.getAttribute("data-date");
     var ci = parseInt(b.getAttribute("data-c"), 10);
     var v = parseInt(b.getAttribute("data-v"), 10);
-    var before = state.ratings[date] ? ratingOf(date).slice() : null;
-    var r = ratingOf(date).slice();
+    var before = state.ratings[date] && state.ratings[date][VOTER] ? state.ratings[date][VOTER].slice() : null;
+    var r = myVote(date);
     r[ci] = (r[ci] === v) ? 0 : v;
     var empty = (r[0] + r[1] + r[2] === 0);
-    if (empty) delete state.ratings[date]; else state.ratings[date] = r;
+
+    var node = state.ratings[date] || (state.ratings[date] = {});
+    if (empty) {
+      delete node[VOTER];
+      if (!Object.keys(node).length) delete state.ratings[date];
+    } else {
+      node[VOTER] = r;
+    }
 
     if (state.mode === "server" || state.mode === "cloud") {
       renderAll();

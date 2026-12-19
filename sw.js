@@ -1,5 +1,5 @@
 /* Service worker: офлайн-режим для страницы. Запросы к /api/ всегда идут в сеть */
-var CACHE = "tea-journal-v6";
+var CACHE = "tea-journal-v7";
 var ASSETS = [
   "./",
   "./index.html",
