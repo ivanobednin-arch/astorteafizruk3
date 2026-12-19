@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Чай 2027">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   *{box-sizing:border-box}
   :root{
@@ -549,6 +549,9 @@
 
   // ---------- облачная база (Firebase Realtime Database) для статичного хостинга ----------
   var CLOUD_STORAGE = "tea-journal-2027-cloud-db";
+  /* база по умолчанию: чтобы установленное приложение само знало, куда писать
+     (адрес ?db=… в ссылке по-прежнему важнее) */
+  var DEFAULT_CLOUD_DB = "https://teafiz-ee9f7-default-rtdb.europe-west1.firebasedatabase.app";
   var CLOUD_PATH = "tea2027";          /* старые оценки: одна на дату */
   var CLOUD_VOTES = "tea2027votes";    /* новые: дата / голосующий */
 
@@ -599,7 +602,10 @@
       try { window.localStorage.setItem(CLOUD_STORAGE, fromUrl); } catch (e) {}
       return fromUrl;
     }
-    try { return window.localStorage.getItem(CLOUD_STORAGE) || ""; } catch (e) { return ""; }
+    var saved = "";
+    try { saved = window.localStorage.getItem(CLOUD_STORAGE) || ""; } catch (e) {}
+    if (saved) return saved;
+    return /^https?:$/.test(location.protocol) ? DEFAULT_CLOUD_DB : "";
   }
 
   function startCloud() {

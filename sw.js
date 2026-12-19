@@ -1,12 +1,12 @@
 /* Service worker: офлайн-режим для страницы. Запросы к /api/ всегда идут в сеть */
-var CACHE = "tea-journal-v7";
+var CACHE = "tea-journal-v9";
 var ASSETS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/apple-touch-icon.png"
+  "./icon-192.png",
+  "./icon-512.png",
+  "./apple-touch-icon.png"
 ];
 
 self.addEventListener("install", function (event) {
